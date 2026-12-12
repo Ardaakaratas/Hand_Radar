@@ -1,10 +1,5 @@
 # Arduino Hand Radar (HC-SR04 + Web Serial API)
 
-![Arduino](https://img.shields.io/badge/Arduino-Uno-00979D?logo=arduino&logoColor=white)
-![Language](https://img.shields.io/badge/Code-C%2B%2B-00599C?logo=cplusplus&logoColor=white)
-![Sensor](https://img.shields.io/badge/Sensor-HC--SR04-2ea44f)
-![Web](https://img.shields.io/badge/UI-Web%20Serial%20API-4285F4?logo=googlechrome&logoColor=white)
-
 A real-time, web-based hand radar powered by an Arduino Uno and an **HC-SR04 ultrasonic distance sensor**, featuring distance-sensitive sonar audio alerts via the Web Audio API.
 
 ## Hardware & Wiring
