@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Arduino Hand Radar</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #030a04;
+      color: #62f51f;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 100vh;
+      padding: 18px 24px;
+      overflow: hidden;
+    }
+    .topbar {
+      width: 100%;
+      max-width: 920px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      z-index: 2;
+    }
+    .title {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    button {
+      background: #17c93b;
+      color: #021205;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.1s, background 0.15s;
+    }
+    button:hover { background: #29e850; }
+    button:active { transform: scale(0.97); }
+    button.connected {
+      background: #ff3b30;
+      color: #fff;
+    }
+    button.sound-btn {
+      background: rgba(98, 245, 31, 0.16);
+      color: #9eff80;
+      border: 1px solid rgba(98, 245, 31, 0.45);
+    }
+    button.sound-btn:hover { background: rgba(98, 245, 31, 0.28); }
+    button.sound-btn.muted {
+      background: rgba(255, 59, 48, 0.14);
+      color: #ff8a80;
+      border-color: rgba(255, 59, 48, 0.45);
+    }
+    .badge {
+      font-size: 13px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: rgba(98, 245, 31, 0.12);
+      border: 1px solid rgba(98, 245, 31, 0.35);
+      color: #a6ff8c;
+    }
+    canvas {
+      display: block;
+      max-width: 100%;
+      max-height: calc(100vh - 185px);
+    }
+    .panel {
+      width: 100%;
+      max-width: 920px;
+      background: rgba(10, 24, 12, 0.92);
+      border: 1px solid rgba(98, 245, 31, 0.3);
+      border-radius: 14px;
+      padding: 14px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .stats {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 22px;
+      font-weight: 700;
+    }
+    .status.alert { color: #ff3b30; }
+    .status.clear { color: #52ff6e; }
+    .bar-bg {
+      width: 100%;
+      height: 12px;
+      background: #18291a;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: #32ff50;
+      border-radius: 999px;
+      transition: width 0.08s linear, background 0.15s;
+    }
+    .msg {
+      font-size: 13px;
+      color: #9bb89e;
+      min-height: 18px;
+    }
+    .msg.err { color: #ff6b6b; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="title">Arduino Hand Radar</div>
+    <div class="controls">
+      <span class="badge" id="rawBadge">Incoming data: Waiting</span>
+      <button id="soundBtn" class="sound-btn">Sound: On</button>
+      <button id="connectBtn">Connect to Arduino</button>
+    </div>
+  </div>
+
+  <canvas id="radar" width="640" height="640"></canvas>
+
+  <div class="panel">
+    <div class="stats">
+      <div id="statusText" class="status clear">STATUS: WAITING FOR CONNECTION</div>
+      <div id="distText">DISTANCE: -</div>
+    </div>
+    <div class="bar-bg"><div id="barFill" class="bar-fill"></div></div>
+    <div id="msg" class="msg">Close Arduino IDE first, then click "Connect to Arduino" above and select your USB serial port.</div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("radar");
+    const ctx = canvas.getContext("2d");
+    const connectBtn = document.getElementById("connectBtn");
+    const soundBtn = document.getElementById("soundBtn");
+    const rawBadge = document.getElementById("rawBadge");
+    const statusText = document.getElementById("statusText");
+    const distText = document.getElementById("distText");
+    const barFill = document.getElementById("barFill");
+    const msg = document.getElementById("msg");
+
+    const maxRange = 100; // cm
+    let distance = 999;
+    let angle = 0;
+    let port = null;
+    let reader = null;
+    let keepReading = false;
+    let soundEnabled = true;
+    let audioCtx = null;
+    let lastBeepTime = 0;
+
+    function ensureAudio() {
+      if (!audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) {
+          audioCtx = new AudioContextClass();
+        }
+      }
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+    }
+
+    function playBeep(dist) {
+      if (!soundEnabled || !audioCtx || audioCtx.state !== "running") return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+
+      // Higher pitch as the object gets closer (550 Hz -> 1450 Hz)
+      const ratio = Math.max(0, Math.min(1, (maxRange - dist) / maxRange));
+      const freq = 550 + ratio * 900;
+      const duration = dist < 25 ? 0.065 : 0.095;
+
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.01);
+    }
+
+    soundBtn.addEventListener("click", () => {
+      soundEnabled = !soundEnabled;
+      if (soundEnabled) {
+        ensureAudio();
+        soundBtn.textContent = "Sound: On";
+        soundBtn.classList.remove("muted");
+      } else {
+        soundBtn.textContent = "Sound: Off";
+        soundBtn.classList.add("muted");
+      }
+    });
+
+    function setMsg(text, isErr = false) {
+      msg.textContent = text;
+      msg.className = isErr ? "msg err" : "msg";
+    }
+
+    async function disconnect(keepMsg = false) {
+      keepReading = false;
+      try { if (reader) { await reader.cancel(); reader.releaseLock(); } } catch (e) {}
+      try { if (port) { await port.close(); } } catch (e) {}
+      reader = null;
+      port = null;
+      distance = 999;
+      connectBtn.textContent = "Connect to Arduino";
+      connectBtn.classList.remove("connected");
+      statusText.textContent = "STATUS: DISCONNECTED";
+      statusText.className = "status clear";
+      rawBadge.textContent = "Incoming data: Waiting";
+      if (!keepMsg) {
+        setMsg("Disconnected. Click the button above to reconnect.");
+      }
+    }
+
+    connectBtn.addEventListener("click", async () => {
+      ensureAudio();
+      if (port) {
+        await disconnect();
+        return;
+      }
+      if (!("serial" in navigator)) {
+        setMsg("This browser does not support the Web Serial API. Please open this page in Google Chrome.", true);
+        return;
+      }
+      try {
+        port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 9600 });
+        try { await port.setSignals({ dataTerminalReady: true, requestToSend: true }); } catch (e) {}
+        keepReading = true;
+        connectBtn.textContent = "Disconnect";
+        connectBtn.classList.add("connected");
+        setMsg("Connected! Move your hand closer or farther in front of the sensor.");
+
+        const decoder = new TextDecoderStream();
+        port.readable.pipeTo(decoder.writable).catch(() => {});
+        reader = decoder.readable.getReader();
+
+        let buffer = "";
+        while (keepReading) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) {
+            buffer += value;
+            const parts = buffer.split(/[.\r\n]+/);
+            buffer = parts.pop();
+            for (const p of parts) {
+              const trimmed = p.trim();
+              if (trimmed.length > 0) {
+                rawBadge.textContent = "Incoming data: " + trimmed;
+                const val = parseInt(trimmed, 10);
+                if (!Number.isNaN(val)) {
+                  distance = val;
+                }
+              }
+            }
+          }
+        }
+      } catch (err) {
+        setMsg("ERROR: " + err.message + " — Make sure Arduino IDE/Processing is closed, then unplug and reconnect your Arduino.", true);
+        await disconnect(true);
+      }
+    });
+
+    function draw() {
+      const w = canvas.width;
+      const h = canvas.height;
+      const cx = w / 2;
+      const cy = h / 2;
+      const rMax = Math.min(w, h) * 0.40;
+
+      // Subtle persistence trail effect
+      ctx.fillStyle = "rgba(3, 10, 4, 0.14)";
+      ctx.fillRect(0, 0, w, h);
+
+      // Radar rings
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      ctx.strokeStyle = "rgba(50, 210, 75, 0.45)";
+      ctx.lineWidth = 1.5;
+      for (let i = 1; i <= 5; i++) {
+        const r = (rMax / 5) * i;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = "rgba(110, 245, 120, 0.75)";
+        ctx.font = "12px monospace";
+        ctx.fillText((i * 20) + "cm", r + 4, -4);
+      }
+
+      // Crosshair axes
+      ctx.strokeStyle = "rgba(40, 150, 55, 0.35)";
+      ctx.beginPath();
+      ctx.moveTo(-rMax, 0); ctx.lineTo(rMax, 0);
+      ctx.moveTo(0, -rMax); ctx.lineTo(0, rMax);
+      ctx.stroke();
+
+      const rad = (angle * Math.PI) / 180;
+      const detected = distance > 0 && distance <= maxRange;
+
+      if (detected) {
+        const rTarget = 16 + (distance / maxRange) * (rMax - 16);
+
+        // Green beam up to target
+        ctx.strokeStyle = "#32ff50";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(rad) * rTarget, Math.sin(rad) * rTarget);
+        ctx.stroke();
+
+        // Red obstacle shadow beyond target
+        ctx.strokeStyle = "#ff2424";
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(rad) * rTarget, Math.sin(rad) * rTarget);
+        ctx.lineTo(Math.cos(rad) * rMax, Math.sin(rad) * rMax);
+        ctx.stroke();
+
+        // Red target ring
+        ctx.strokeStyle = "rgba(255, 45, 45, 0.85)";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, rTarget, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Glowing red target dot
+        ctx.fillStyle = "#ff3b30";
+        ctx.beginPath();
+        ctx.arc(Math.cos(rad) * rTarget, Math.sin(rad) * rTarget, 9, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = "#32ff50";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(rad) * rMax, Math.sin(rad) * rMax);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+
+      // Update bottom panel and trigger distance-sensitive audio alert
+      if (port) {
+        if (detected) {
+          statusText.textContent = "STATUS: OBJECT DETECTED";
+          statusText.className = "status alert";
+          distText.textContent = "DISTANCE: " + distance + " cm";
+          const pct = Math.max(4, Math.min(100, ((maxRange - distance) / maxRange) * 100));
+          barFill.style.width = pct + "%";
+          barFill.style.background = distance < 25 ? "#ff3b30" : "#ffbe26";
+
+          const nowMs = performance.now();
+          const ratio = Math.max(0, Math.min(1, distance / maxRange));
+          const intervalMs = 110 + ratio * 740;
+          if (nowMs - lastBeepTime >= intervalMs) {
+            playBeep(distance);
+            lastBeepTime = nowMs;
+          }
+        } else {
+          statusText.textContent = "STATUS: CLEAR";
+          statusText.className = "status clear";
+          distText.textContent = "DISTANCE: -";
+          barFill.style.width = "0%";
+        }
+      }
+
+      angle = (angle + 2.5) % 360;
+      requestAnimationFrame(draw);
+    }
+
+    requestAnimationFrame(draw);
+  </script>
+</body>
+</html>
