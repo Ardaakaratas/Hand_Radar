@@ -1,45 +1,31 @@
-# Arduino Hand Radar (HC-SR04 + Web Serial API)
 
-A real-time, web-based hand radar powered by an Arduino Uno and an **HC-SR04 ultrasonic distance sensor**, featuring distance-sensitive sonar audio alerts via the Web Audio API.
+# Arduino Hand Radar
 
-## Hardware & Wiring
+A simple ultrasonic radar built with an Arduino Uno and an HC-SR04 sensor. Instead of using Processing or a separate buzzer, it connects straight to Chrome over the Web Serial API and plays distance-based sonar beeps through the browser.
 
-| HC-SR04 Pin | Arduino Uno Pin |
-| ----------- | --------------- |
-| `VCC`       | `5V`            |
-| `GND`       | `GND`           |
-| `TRIG`      | `D8`            |
-| `ECHO`      | `D9`            |
+## Demo
 
-## Project Structure
+https://github.com/user-attachments/assets/b782c55b-4465-4db6-917b-7959d0b0d990
 
-```text
-arduino-hand-radar/
-├── hc_sr04_radar/
-│   └── hc_sr04_radar.ino   # Arduino C++ firmware (median-filtered HC-SR04 readings)
-├── index.html              # Web Serial API + Web Audio API radar interface
-└── README.md
-```
 
-## Setup & Usage
+## Wiring
 
-### 1. Upload the Arduino Sketch
-Upload `hc_sr04_radar/hc_sr04_radar.ino` to your Arduino Uno using **Arduino IDE** or `arduino-cli`:
+| HC-SR04 | Arduino Uno |
+| ------- | ----------- |
+| VCC     | 5V          |
+| GND     | GND         |
+| TRIG    | D8          |
+| ECHO    | D9          |
 
-```bash
-arduino-cli compile --fqbn arduino:avr:uno hc_sr04_radar
-arduino-cli upload -p /dev/cu.usbserial-XXXX --fqbn arduino:avr:uno hc_sr04_radar
-```
+## Running it
 
-> Make sure the Arduino IDE Serial Monitor is closed after uploading so the USB serial port is free for the browser.
+1. Open `hc_sr04_radar/hc_sr04_radar.ino` in Arduino IDE and upload it to your Arduino Uno.
+2. Close the Serial Monitor (or Arduino IDE) so the USB port is free.
+3. Open `index.html` in Google Chrome (or another Chromium browser that supports Web Serial).
+4. Click **Connect to Arduino** and pick your serial port.
 
-### 2. Launch the Radar Interface
-- Open `index.html` in **Google Chrome** (or any Chromium-based browser with Web Serial API support).
-- Click **"Connect to Arduino"** in the top-right corner and select your Arduino's USB serial port.
-- Bring an object within `100 cm` of the sensor—the target will highlight in red on the radar and trigger a sonar beep that gets faster and higher-pitched as the object gets closer.
+## Notes
 
-## Features
-- **C++ Median Filter:** Smooths out sudden noise and spike readings from the HC-SR04 sensor.
-- **Real-Time Radar Canvas:** 360° sweep animation with a 100 cm detection range and proximity bar.
-- **Web Audio API Alerts:** Distance-sensitive sonar beeps with a one-click mute toggle—no external buzzer required.
-- **Zero-Install Web UI:** A single self-contained `index.html` file that can be hosted directly on GitHub Pages.
+- The sketch takes the median of 3 readings per loop to filter out random HC-SR04 spikes.
+- Detection range is set to `100 cm`. Anything closer shows up in red on the radar and speeds up the sonar beep.
+- Everything on the frontend lives in `index.html`, so it works locally or via GitHub Pages with no build step.
